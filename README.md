@@ -264,12 +264,12 @@ Mở **Oracle SQL Developer**, tạo kết nối với user **`U1`** (Password: 
 ---
 
 ### 🧪 Kịch bản 3: Tấn công suy diễn thống kê & Phản ứng hạ quyền (Read-Only)
-- **Hành động**: Chạy liên tiếp các truy vấn thống kê nhằm suy diễn mức lương mục tiêu:
+- **Hành động**: Chạy liên tiếp các truy vấn thống kê qua `SYS.NV_SAFE_VIEW` (loại trừ bản ghi bẫy `NV_TRAP` để tránh kích hoạt chặn tức thời `ORA-20003`) nhằm suy diễn mức lương mục tiêu:
   ```sql
-  SELECT COUNT(*), AVG(luong) FROM SYS.NV WHERE gioitinh = 'Nam';
-  SELECT SUM(luong), MAX(luong) FROM SYS.NV WHERE gioitinh = 'Nam' AND luong < 5000;
-  SELECT COUNT(*), SUM(luong) FROM SYS.NV WHERE gioitinh = 'Nam' AND manv != 'NV1' AND luong < 5000;
-  SELECT AVG(luong), MIN(luong) FROM SYS.NV WHERE luong >= 1000 AND luong < 5000;
+  SELECT COUNT(*), AVG(luong) FROM SYS.NV_SAFE_VIEW WHERE gioitinh = 'Nam';
+  SELECT SUM(luong), MAX(luong) FROM SYS.NV_SAFE_VIEW WHERE gioitinh = 'Nam' AND luong < 5000;
+  SELECT COUNT(*), SUM(luong) FROM SYS.NV_SAFE_VIEW WHERE gioitinh = 'Nam' AND manv != 'NV1' AND luong < 5000;
+  SELECT AVG(luong), MIN(luong) FROM SYS.NV_SAFE_VIEW WHERE luong >= 1000 AND luong < 5000;
   ```
 - **Kết quả**:
   - Hệ thống phát hiện Statistical Inference Attack.

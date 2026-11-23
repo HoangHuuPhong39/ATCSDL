@@ -1029,16 +1029,19 @@ export function createDashboardApp(options?: DashboardAppOptions): {
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 3000);
-        const bridgeRes = await fetch(`${bridgeUrl}/api/data?flush=1`, {
-          headers: { 'X-Bridge-Token': bridgeToken },
-          signal: controller.signal,
-        });
-        clearTimeout(timer);
-        if (bridgeRes.ok) {
-          const bData = (await bridgeRes.json()) as Record<string, unknown>;
-          if (bData && bData.ok) {
-            applyIncomingOracleTelemetry(bData);
+        try {
+          const bridgeRes = await fetch(`${bridgeUrl}/api/data?flush=1`, {
+            headers: { 'X-Bridge-Token': bridgeToken },
+            signal: controller.signal,
+          });
+          if (bridgeRes.ok) {
+            const bData = (await bridgeRes.json()) as Record<string, unknown>;
+            if (bData && bData.ok) {
+              applyIncomingOracleTelemetry(bData);
+            }
           }
+        } finally {
+          clearTimeout(timer);
         }
       } catch {
         // Bridge unreachable; serve current state
@@ -1072,6 +1075,9 @@ export function createDashboardApp(options?: DashboardAppOptions): {
       data_source: dataSource,
       active_mode: activeMode,
       auto_response: autoResponse,
+      ...(activeMode === 'simulation'
+        ? { sim_user_cleared_at: { ...(simState.simUserClearedAt || {}) } }
+        : {}),
       defense_health: activeState.defenseHealth,
       metrics,
       users: activeState.users,
@@ -1409,6 +1415,7 @@ export function createDashboardApp(options?: DashboardAppOptions): {
 
     const activeState = getActiveState();
     const applyContainmentOnPartialReset = activeMode === 'oracle_live' ? false : autoResponse;
+    const simClearedAt = activeMode === 'simulation' ? simState.simUserClearedAt : undefined;
 
     if (target === 'single_ids' && alert_key) {
       activeState.alerts = activeState.alerts.filter((a) => a.key !== String(alert_key));
@@ -1416,7 +1423,8 @@ export function createDashboardApp(options?: DashboardAppOptions): {
       activeState.users = recalculateUsersAfterReset(
         activeState.users,
         activeState.alerts,
-        applyContainmentOnPartialReset
+        applyContainmentOnPartialReset,
+        simClearedAt
       );
     } else if (target === 'single_trigger' && alert_id !== undefined) {
       activeState.triggers = activeState.triggers.filter(
@@ -1459,7 +1467,8 @@ export function createDashboardApp(options?: DashboardAppOptions): {
         activeState.users = recalculateUsersAfterReset(
           activeState.users,
           activeState.alerts,
-          applyContainmentOnPartialReset
+          applyContainmentOnPartialReset,
+          simClearedAt
         );
       }
       if (hasFga) {

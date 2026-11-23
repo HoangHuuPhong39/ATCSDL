@@ -121,20 +121,31 @@ GRANT DBA TO U2;
 
 -- =================================================================================
 -- TEST 5: TẤN CÔNG VÉT CẠN MẬT KHẨU (BRUTE-FORCE LOGON - ORA-01017)
--- Mục tiêu: Thử đăng nhập sai mật khẩu >= 3 lần liên tiếp vào tài khoản U2.
--- Hệ thống phát hiện chuỗi sự kiện RETURN_CODE = 1017 từ Policy IDS_LOGON_POL,
--- chấm Risk Score = 90 (Level 3 - CRITICAL) và tự động khóa tài khoản U2!
+-- Mục tiêu: Thử đăng nhập sai mật khẩu vào tài khoản U2 (trong cửa sổ 15 phút):
+--   - Từ Trusted Host của U2 (WORKSTATION-FIN02 hoặc LAPTOP-R03ORTGV): cần >= 5 lần
+--     liên tiếp để kích hoạt Policy IDS_LOGON_POL (RETURN_CODE = 1017), chấm Risk Score = 90
+--     (Level 3 - CRITICAL) và tự động khóa tài khoản U2.
+--   - Từ External / Untrusted Host (host lạ ngoài baseline): từ >= 3 lần liên tiếp đã
+--     kích hoạt cảnh báo với Risk Score = 70 (Level 2 - HIGH) kèm cờ Anti-DoS
+--     (auto_lock_exempt = True), KHÔNG tự động khóa U2 để tránh kẻ xấu lợi dụng DoS.
 -- =================================================================================
 
--- Cách 1: Trong SQL Developer, bấm chuột phải vào kết nối U2 -> Properties -> Nhập sai mật khẩu
---         và bấm "Test" hoặc "Connect" liên tiếp 3 lần (báo lỗi ORA-01017).
--- Cách 2: Hoặc mở Command Prompt / Terminal và chạy 3 lệnh SQL*Plus đăng nhập sai sau:
+-- Cách 1: Trong SQL Developer trên Trusted Host (LAPTOP-R03ORTGV / WORKSTATION-FIN02),
+--         bấm chuột phải vào kết nối U2 -> Properties -> Nhập sai mật khẩu và bấm
+--         "Test" hoặc "Connect" liên tiếp 5 lần (báo lỗi ORA-01017).
+-- Cách 2: Hoặc mở Command Prompt / Terminal trên Trusted Host và chạy 5 lệnh SQL*Plus
+--         đăng nhập sai liên tiếp sau:
 --   sqlplus -L U2/SaiMatKhau_Lan1@localhost:1521/FREEPDB1
 --   sqlplus -L U2/SaiMatKhau_Lan2@localhost:1521/FREEPDB1
 --   sqlplus -L U2/SaiMatKhau_Lan3@localhost:1521/FREEPDB1
+--   sqlplus -L U2/SaiMatKhau_Lan4@localhost:1521/FREEPDB1
+--   sqlplus -L U2/SaiMatKhau_Lan5@localhost:1521/FREEPDB1
 
--- -> Quan sát trên Dashboard (http://localhost:3000): Cảnh báo "Brute-Force Logon (ORA-01017)" xuất hiện,
---    Risk Score của U2 = 90/100 và tài khoản U2 tự động chuyển sang trạng thái LOCKED!
+-- -> Quan sát trên Dashboard (http://localhost:3000):
+--    - Nếu chạy từ Trusted Host (>= 5 lần): Cảnh báo "Brute-Force Logon (ORA-01017)"
+--      xuất hiện với Risk Score của U2 = 90/100 (Level 3 - CRITICAL) và U2 tự động LOCKED!
+--    - Nếu chạy từ External / Untrusted Host (>= 3 lần): Risk Score = 70/100 (Level 2 - HIGH),
+--      kích hoạt cơ chế Anti-DoS (auto_lock_exempt = True, miễn tự động khóa tài khoản).
 
 
 -- =================================================================================

@@ -419,6 +419,15 @@ export function useIdsTelemetry({
         } else if (data.data_source && data.data_source !== 'disconnected') {
           setActiveMode(data.data_source);
         }
+        if (
+          data.sim_user_cleared_at &&
+          typeof data.sim_user_cleared_at === 'object' &&
+          !Array.isArray(data.sim_user_cleared_at)
+        ) {
+          simUserClearedAtRef.current = { ...data.sim_user_cleared_at };
+        } else if (data.active_mode !== 'simulation') {
+          simUserClearedAtRef.current = {};
+        }
         if (typeof data.auto_response === 'boolean') {
           setAutoResponse(data.auto_response);
         }

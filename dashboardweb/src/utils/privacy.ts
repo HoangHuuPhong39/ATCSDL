@@ -8,7 +8,7 @@ const PASSWORD_REGEX =
 const USER_IDENTIFIED_REGEX =
   /\b((?:CREATE|ALTER)\s+USER\s+)("?)([A-Za-z0-9_#$]+)(\2)(\s+IDENTIFIED\b)/gi;
 const CONNECT_CRED_REGEX =
-  /\b(CONN(?:ECT)?\s+)([A-Za-z0-9_#$]+)\/(?:"[^"]*"|'[^']*'|[^\s@;]+)(@[A-Za-z0-9_.:/-]+)?/gi;
+  /\b(CONN(?:ECT)?\s+)((?:"[^"]+"|[A-Za-z0-9_#$]+))\/(?:"[^"]*"|'[^']*'|[^\s@;]+)(@[A-Za-z0-9_.:/-]+)?/gi;
 const OS_HOST_DETAIL_REGEX =
   /(^|[\s(,:='"])([A-Za-z0-9_.-]+)@([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)/g;
 const IPV4_REGEX =
@@ -32,7 +32,11 @@ export function sanitizeSqlCredentials(sql: string, maskUsernames: boolean = fal
   result = result.replace(
     CONNECT_CRED_REGEX,
     (_match: string, prefix: string, user: string, dsn?: string) => {
-      const safeUser = maskUsernames ? maskUsername(user) : user;
+      const safeUser = maskUsernames
+        ? user.startsWith('"') && user.endsWith('"') && user.length >= 2
+          ? `"${maskUsername(user.slice(1, -1))}"`
+          : maskUsername(user)
+        : user;
       return `${prefix}${safeUser}/••••••••${dsn || ''}`;
     }
   );

@@ -386,6 +386,19 @@ class OracleDbClient:
             kwargs["mode"] = oracledb.AUTH_MODE_SYSDBA
         return kwargs
 
+    def _uses_direct_os_sysdba(self) -> bool:
+        """Oracle OCI pools cannot use externalauth=True with SYSDBA (ORA-24415); connect directly."""
+        return bool(self.config.oracle_os_auth and self.config.oracle_auth_mode == "sysdba")
+
+    def _build_direct_os_sysdba_kwargs(self) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "externalauth": True,
+            "mode": oracledb.AUTH_MODE_SYSDBA,
+        }
+        if self.config.oracle_dsn:
+            kwargs["dsn"] = self.config.oracle_dsn
+        return kwargs
+
     def _get_or_create_pool(self) -> oracledb.ConnectionPool:
         with self._pool_lock:
             if self._pool is None:
@@ -403,10 +416,29 @@ class OracleDbClient:
 
     @contextmanager
     def acquire(self) -> Iterator[tuple[oracledb.Connection, oracledb.Cursor]]:
-        """Yield a pooled (conn, cur) pair and guarantee cursor close and pool release."""
+        """Yield a pooled or direct (conn, cur) pair and guarantee cursor close and connection release/close."""
+        if self._pool is None and self._uses_direct_os_sysdba():
+            self._ensure_client_mode()
+            conn = oracledb.connect(**self._build_direct_os_sysdba_kwargs())
+            cur: oracledb.Cursor | None = None
+            try:
+                cur = conn.cursor()
+                yield conn, cur
+            finally:
+                if cur is not None:
+                    try:
+                        cur.close()
+                    except Exception as exc:
+                        logger.debug("Failed to close Oracle cursor cleanly: %s", exc)
+                try:
+                    conn.close()
+                except Exception as close_exc:
+                    logger.debug("Direct Oracle connection close also failed: %s", close_exc)
+            return
+
         pool = self._get_or_create_pool()
         conn = pool.acquire()
-        cur: oracledb.Cursor | None = None
+        cur = None
         try:
             cur = conn.cursor()
             yield conn, cur

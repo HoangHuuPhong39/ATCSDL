@@ -1074,6 +1074,76 @@ test('simulation unlock sets simUserClearedAt and prevents subsequent benign SEL
   }
 });
 
+test('simulation partial clear-alerts (single_ids and reviewed) keeps unlocked/restored users OPEN/FULL DML via simUserClearedAt', async () => {
+  const srv = await startTestServer('sim-partial-clear-watermark.json', {
+    initialMode: 'simulation',
+  });
+  try {
+    const unlockU1Res = await fetch(`${srv.baseUrl}/api/user-action`, {
+      method: 'POST',
+      headers: bearerHeaders(),
+      body: JSON.stringify({ username: 'U1', action: 'unlock' }),
+    });
+    assert.equal(unlockU1Res.status, 200);
+
+    const grantU3Res = await fetch(`${srv.baseUrl}/api/user-action`, {
+      method: 'POST',
+      headers: bearerHeaders(),
+      body: JSON.stringify({ username: 'U3', action: 'grant_dml' }),
+    });
+    assert.equal(grantU3Res.status, 200);
+
+    const dataRes = await fetch(`${srv.baseUrl}/api/data`, {
+      headers: { Authorization: `Bearer ${SOC_TOKEN}` },
+    });
+    assert.equal(dataRes.status, 200);
+    const dataBody = (await dataRes.json()) as DashboardApiResponse;
+    assert.ok(dataBody.sim_user_cleared_at?.U1, 'GET /api/data must expose sim_user_cleared_at.U1');
+    assert.ok(dataBody.sim_user_cleared_at?.U3, 'GET /api/data must expose sim_user_cleared_at.U3');
+
+    const u2Alerts = dataBody.alerts.filter((a) => a.user === 'U2');
+    assert.ok(u2Alerts.length >= 2, 'Expected at least 2 initial alerts for U2');
+
+    // Dismiss one unrelated U2 alert via target: 'single_ids'
+    const singleClearRes = await fetch(`${srv.baseUrl}/api/clear-alerts`, {
+      method: 'POST',
+      headers: bearerHeaders(),
+      body: JSON.stringify({ target: 'single_ids', alert_key: u2Alerts[0].key }),
+    });
+    assert.equal(singleClearRes.status, 200);
+    const singleClearBody = (await singleClearRes.json()) as {
+      ok: boolean;
+      users: DashboardApiResponse['users'];
+    };
+    const u1AfterSingle = singleClearBody.users.find((u) => u.USERNAME === 'U1')!;
+    const u3AfterSingle = singleClearBody.users.find((u) => u.USERNAME === 'U3')!;
+    assert.equal(u1AfterSingle.ACCOUNT_STATUS, 'OPEN');
+    assert.equal(u1AfterSingle.RISK_SCORE, 0);
+    assert.equal(u3AfterSingle.DML_STATUS, 'FULL DML');
+    assert.equal(u3AfterSingle.RISK_SCORE, 0);
+
+    // Clear another unrelated U2 alert via target: 'reviewed'
+    const reviewedClearRes = await fetch(`${srv.baseUrl}/api/clear-alerts`, {
+      method: 'POST',
+      headers: bearerHeaders(),
+      body: JSON.stringify({ target: 'reviewed', reviewed_keys: [u2Alerts[1].key] }),
+    });
+    assert.equal(reviewedClearRes.status, 200);
+    const reviewedClearBody = (await reviewedClearRes.json()) as {
+      ok: boolean;
+      users: DashboardApiResponse['users'];
+    };
+    const u1AfterReviewed = reviewedClearBody.users.find((u) => u.USERNAME === 'U1')!;
+    const u3AfterReviewed = reviewedClearBody.users.find((u) => u.USERNAME === 'U3')!;
+    assert.equal(u1AfterReviewed.ACCOUNT_STATUS, 'OPEN');
+    assert.equal(u1AfterReviewed.RISK_SCORE, 0);
+    assert.equal(u3AfterReviewed.DML_STATUS, 'FULL DML');
+    assert.equal(u3AfterReviewed.RISK_SCORE, 0);
+  } finally {
+    await srv.close();
+  }
+});
+
 test('oracle_live clear-alerts target=single_ids and reviewed recalculate RISK_SCORE without flipping Oracle LOCKED user to OPEN', async () => {
   const srv = await startTestServer('live-partial-clear.json');
   try {

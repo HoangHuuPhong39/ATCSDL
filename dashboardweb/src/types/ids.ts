@@ -140,6 +140,7 @@ export interface DashboardApiResponse {
   data_source: DataSourceMode;
   active_mode: DataSourceMode;
   auto_response: boolean;
+  sim_user_cleared_at?: Record<string, string>;
   defense_health?: DefenseHealth;
   metrics: Metrics;
   users: DbUser[];

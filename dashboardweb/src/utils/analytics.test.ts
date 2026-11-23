@@ -106,6 +106,43 @@ test('recalculateUsersAfterReset resets user risk and restores privileges when a
   assert.equal(u3.ACCOUNT_STATUS, 'LOCKED');
 });
 
+test('recalculateUsersAfterReset respects userClearedAt cutoff (ignores <= cutoff, scores > cutoff)', () => {
+  const clearedAt = { U1: '2026-11-06 14:09:59' };
+  const afterUnlockReset = recalculateUsersAfterReset(
+    INITIAL_USERS,
+    INITIAL_ALERTS,
+    true,
+    clearedAt
+  );
+  const u1Ignored = afterUnlockReset.find((u) => u.USERNAME === 'U1')!;
+  const u2Scored = afterUnlockReset.find((u) => u.USERNAME === 'U2')!;
+  assert.equal(u1Ignored.RISK_SCORE, 0);
+  assert.equal(u1Ignored.RESPONSE_LEVEL, 0);
+  assert.equal(u1Ignored.ACCOUNT_STATUS, 'OPEN');
+  assert.equal(u1Ignored.DML_STATUS, 'FULL DML');
+  assert.equal(u2Scored.RISK_SCORE, 100);
+  assert.equal(u2Scored.ACCOUNT_STATUS, 'LOCKED');
+
+  const postClearAlert = {
+    ...INITIAL_ALERTS[0],
+    key: 'POST_CLEAR|U1|2026-11-06 14:10:00',
+    time: '2026-11-06 14:10:00',
+    risk_score: 75,
+  };
+  const withNewerAlert = recalculateUsersAfterReset(
+    INITIAL_USERS,
+    [postClearAlert, ...INITIAL_ALERTS],
+    true,
+    clearedAt
+  );
+  const u1PostClear = withNewerAlert.find((u) => u.USERNAME === 'U1')!;
+  // Only the single newer alert (75) is scored; older alerts <= cutoff (95, 92) are ignored
+  assert.equal(u1PostClear.RISK_SCORE, 75);
+  assert.equal(u1PostClear.RESPONSE_LEVEL, 2);
+  assert.equal(u1PostClear.ACCOUNT_STATUS, 'OPEN');
+  assert.equal(u1PostClear.DML_STATUS, 'READ-ONLY');
+});
+
 test('computeUserRiskScore escalates across tiers without clamping and autoResponse=false preserves account locks', () => {
   // 5 alerts of 65 -> 65 + (5 - 1) * 4 = 81 (escalates past 79 without tier clamping)
   assert.equal(computeUserRiskScore([65, 65, 65, 65, 65]), 81);

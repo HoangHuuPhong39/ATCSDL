@@ -182,7 +182,7 @@ export const IpsTab: React.FC<IpsTabProps> = ({
                   Level 1: Warning
                 </td>
                 <td className="py-2.5 px-3.5 font-mono text-[var(--text-3)]">20 – 49</td>
-                <td className="py-2.5 px-3.5 text-[var(--text-2)]">Sai mật khẩu 1-2 lần, đọc lương cao FGA</td>
+                <td className="py-2.5 px-3.5 text-[var(--text-2)]">Thăm dò thống kê 1–2 lần (SDB), đọc cột LUONG/CMND qua FGA</td>
                 <td className="py-2.5 px-3.5 text-[var(--text-3)]">Cảnh báo SOC, tăng giám sát</td>
                 <td className="py-2.5 px-3.5 text-[var(--accent)] font-mono font-medium">Duy trì quyền</td>
               </tr>

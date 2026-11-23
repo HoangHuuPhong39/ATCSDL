@@ -596,7 +596,7 @@ END;`}
                     <li><strong>SQL Injection (Score 95):</strong> Khớp mẫu chữ ký <code className="font-mono text-sky-300">OR 1=1, UNION SELECT, --, /*, DBMS_PIPE, UTL_HTTP</code>.</li>
                     <li><strong>Masquerading Attack (Score 75):</strong> Phát hiện đăng nhập hợp lệ nhưng sai lệch hồ sơ <code className="font-mono text-sky-300">OS_USERNAME, USERHOST, CLIENT_PROGRAM_NAME</code>.</li>
                     <li><strong>Privilege Escalation (Score 88):</strong> Phát hiện thực thi <code className="font-mono text-sky-300">GRANT, REVOKE, CREATE/ALTER/DROP USER</code> trái phép.</li>
-                    <li><strong>Failed Logins / Brute-Force (Score 90):</strong> Đếm số lần <code className="font-mono text-sky-300">ORA-01017 &gt;= 3</code> trong cửa sổ 15 phút.</li>
+                    <li><strong>Failed Logins / Brute-Force (Score 70 / 90):</strong> Đếm <code className="font-mono text-sky-300">ORA-01017</code> trong cửa sổ 15 phút — <code className="font-mono text-sky-300">&gt;= 3</code> từ host ngoài (Score 70, Anti-DoS <code className="font-mono">auto_lock_exempt</code>) hoặc <code className="font-mono text-sky-300">&gt;= 5</code> từ trusted host (Score 90, khóa Level 3).</li>
                     <li><strong>Unauthorized Encryption Key Access (Score 92):</strong> Giám sát truy cập trực tiếp bảng khóa (<code className="font-mono text-sky-300">V$ENCRYPTION_KEYS, ENC$</code>) và gián tiếp qua <code className="font-mono text-sky-300">DBMS_CRYPTO.DECRYPT</code>.</li>
                   </ul>
                 </div>

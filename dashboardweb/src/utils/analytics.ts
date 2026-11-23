@@ -539,13 +539,16 @@ export function calculateSystemMetrics(
 export function recalculateUsersAfterReset(
   users: DbUser[],
   remainingAlerts: AlertItem[],
-  autoResponse: boolean = true
+  autoResponse: boolean = true,
+  userClearedAt?: Record<string, string>
 ): DbUser[] {
   const nowUtc = new Date().toISOString().replace('T', ' ').substring(0, 19);
 
   return users.map((u) => {
+    const upperUsername = u.USERNAME.toUpperCase();
+    const clearedCutoff = userClearedAt?.[upperUsername];
     const userAlerts = remainingAlerts.filter(
-      (a) => a.user.toUpperCase() === u.USERNAME.toUpperCase()
+      (a) => a.user.toUpperCase() === upperUsername && (!clearedCutoff || a.time > clearedCutoff)
     );
 
     const nextScore = computeUserRiskScore(userAlerts.map((a) => a.risk_score));

@@ -328,11 +328,17 @@ export function useSocReviewActions({ telemetry, addToast }: UseSocReviewActions
     const remaining = alerts.filter((a) => !a.reviewed);
     const removedCount = alerts.length - remaining.length;
     const effectiveAutoResponse = activeMode === 'oracle_live' ? false : autoResponse;
+    const userClearedCutoff = activeMode !== 'oracle_live' ? simUserClearedAtRef.current : undefined;
 
     setAlerts(remaining);
     setUsers((prevUsers) => {
       prevUsersSnapshot = prevUsers;
-      return recalculateUsersAfterReset(prevUsers, remaining, effectiveAutoResponse);
+      return recalculateUsersAfterReset(
+        prevUsers,
+        remaining,
+        effectiveAutoResponse,
+        userClearedCutoff
+      );
     });
 
     void executeVerifiedMutation({
@@ -356,6 +362,7 @@ export function useSocReviewActions({ telemetry, addToast }: UseSocReviewActions
     reviewedKeysRef,
     activeMode,
     autoResponse,
+    simUserClearedAtRef,
     setAlerts,
     setUsers,
     executeVerifiedMutation,
@@ -371,11 +378,17 @@ export function useSocReviewActions({ telemetry, addToast }: UseSocReviewActions
       reviewedKeysRef.current.delete(key);
       const remaining = alerts.filter((a) => a.key !== key);
       const effectiveAutoResponse = activeMode === 'oracle_live' ? false : autoResponse;
+      const userClearedCutoff = activeMode !== 'oracle_live' ? simUserClearedAtRef.current : undefined;
 
       setAlerts(remaining);
       setUsers((prevUsers) => {
         prevUsersSnapshot = prevUsers;
-        return recalculateUsersAfterReset(prevUsers, remaining, effectiveAutoResponse);
+        return recalculateUsersAfterReset(
+          prevUsers,
+          remaining,
+          effectiveAutoResponse,
+          userClearedCutoff
+        );
       });
 
       void executeVerifiedMutation({
@@ -397,6 +410,7 @@ export function useSocReviewActions({ telemetry, addToast }: UseSocReviewActions
       reviewedKeysRef,
       activeMode,
       autoResponse,
+      simUserClearedAtRef,
       setAlerts,
       setUsers,
       executeVerifiedMutation,
@@ -895,6 +909,7 @@ export function useSocReviewActions({ telemetry, addToast }: UseSocReviewActions
       remainingAudit.length === 0;
     const effectiveAutoResponse =
       !isEverythingCleared && activeMode === 'oracle_live' ? false : autoResponse;
+    const userClearedCutoff = activeMode !== 'oracle_live' ? simUserClearedAtRef.current : undefined;
 
     setAlerts(remainingAlerts);
     setFgaEvents(remainingFga);
@@ -902,7 +917,12 @@ export function useSocReviewActions({ telemetry, addToast }: UseSocReviewActions
     setAuditLogs(remainingAudit);
     setUsers((prevUsers) => {
       prevUsersSnapshot = prevUsers;
-      return recalculateUsersAfterReset(prevUsers, remainingAlerts, effectiveAutoResponse);
+      return recalculateUsersAfterReset(
+        prevUsers,
+        remainingAlerts,
+        effectiveAutoResponse,
+        userClearedCutoff
+      );
     });
 
     const nowStr = formatUtcTimestamp();
@@ -965,6 +985,7 @@ export function useSocReviewActions({ telemetry, addToast }: UseSocReviewActions
     setUsers,
     activeMode,
     autoResponse,
+    simUserClearedAtRef,
     auditCutoffRef,
     fgaCutoffRef,
     executeVerifiedMutation,
@@ -990,6 +1011,8 @@ export function useSocReviewActions({ telemetry, addToast }: UseSocReviewActions
       const prevAuditCutoff = auditCutoffRef.current;
       const prevFgaCutoff = fgaCutoffRef.current;
 
+      const userClearedCutoff = activeMode !== 'oracle_live' ? simUserClearedAtRef.current : undefined;
+
       if (target === 'all') {
         auditCutoffRef.current = nowStr;
         fgaCutoffRef.current = nowStr;
@@ -1005,7 +1028,7 @@ export function useSocReviewActions({ telemetry, addToast }: UseSocReviewActions
         setAuditLogs([]);
         setUsers((prevUsers) => {
           prevUsersSnapshot = prevUsers;
-          return recalculateUsersAfterReset(prevUsers, [], autoResponse);
+          return recalculateUsersAfterReset(prevUsers, [], autoResponse, userClearedCutoff);
         });
       } else if (target === 'triggers') {
         triggers.forEach((t) => addCappedToSet(dismissedTriggerIdsRef.current, t.ALERT_ID));
@@ -1016,7 +1039,7 @@ export function useSocReviewActions({ telemetry, addToast }: UseSocReviewActions
         setAlerts([]);
         setUsers((prevUsers) => {
           prevUsersSnapshot = prevUsers;
-          return recalculateUsersAfterReset(prevUsers, [], autoResponse);
+          return recalculateUsersAfterReset(prevUsers, [], autoResponse, userClearedCutoff);
         });
       }
 
@@ -1082,6 +1105,7 @@ export function useSocReviewActions({ telemetry, addToast }: UseSocReviewActions
       setAuditLogs,
       autoResponse,
       activeMode,
+      simUserClearedAtRef,
       clearSimUserClearedState,
       addToast,
     ]

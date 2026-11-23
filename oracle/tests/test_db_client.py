@@ -564,23 +564,64 @@ class TestTriggerTimezoneAndHotenSync(unittest.TestCase):
         self.assertIn("OR NVL(:NEW.hoten, '~') <> NVL(:OLD.hoten, '~')", redeployed[0])
 
     def test_acquire_and_close_pool_lifecycle(self) -> None:
+        pooled_cfg = BridgeConfig(
+            oracle_user="sys",
+            oracle_password="unit-test-password",
+            oracle_dsn="localhost:1521/FREEPDB1",
+            oracle_auth_mode="sysdba",
+            oracle_os_auth=False,
+            oracle_client_mode="thin",
+            oracle_lib_dir="",
+            bridge_host="127.0.0.1",
+            bridge_port=8050,
+            dashboard_url="http://localhost:3000",
+            bridge_api_token="unit-test-token",
+            poll_interval_sec=2.0,
+            monitored_users=("U1", "U2", "U3", "U4"),
+            policy_path=_POLICY_PATH,
+            state_file=os.path.join(_REPO_ROOT, "oracle", ".ids_state.json"),
+            max_request_body_bytes=1048576,
+        )
+        pooled_client = OracleDbClient(pooled_cfg)
         cur = FakeCursor(responder=lambda _q, _p: ([("TS",)], [("2026-11-22 10:30:00",)]))
         conn = FakeConnection(cur)
         fake_pool = FakePool(conn)
 
         with patch.object(db_client.oracledb, "create_pool", return_value=fake_pool) as mock_create:
-            with self.client.acquire() as (acquired_conn, acquired_cur):
+            with pooled_client.acquire() as (acquired_conn, acquired_cur):
                 self.assertIs(acquired_conn, conn)
                 self.assertIs(acquired_cur, cur)
-                ts = self.client.get_oracle_utc_now_str(acquired_cur)
+                ts = pooled_client.get_oracle_utc_now_str(acquired_cur)
                 self.assertEqual(ts, "2026-11-22 10:30:00")
 
             mock_create.assert_called_once()
             self.assertTrue(cur.closed)
             self.assertEqual(fake_pool.released, [conn])
 
-            self.client.close()
+            pooled_client.close()
             self.assertTrue(fake_pool.closed)
+
+    def test_acquire_direct_os_sysdba_bypasses_pool(self) -> None:
+        cur = FakeCursor(responder=lambda _q, _p: ([("TS",)], [("2026-11-22 10:30:00",)]))
+        conn = FakeConnection(cur)
+
+        with patch.object(db_client.oracledb, "connect", return_value=conn) as mock_connect, patch.object(
+            db_client.oracledb, "create_pool"
+        ) as mock_pool:
+            with self.client.acquire() as (acquired_conn, acquired_cur):
+                self.assertIs(acquired_conn, conn)
+                self.assertIs(acquired_cur, cur)
+                ts = self.client.get_oracle_utc_now_str(acquired_cur)
+                self.assertEqual(ts, "2026-11-22 10:30:00")
+
+            mock_pool.assert_not_called()
+            mock_connect.assert_called_once_with(
+                externalauth=True,
+                mode=db_client.oracledb.AUTH_MODE_SYSDBA,
+                dsn="localhost:1521/FREEPDB1",
+            )
+            self.assertTrue(cur.closed)
+            self.assertTrue(conn.closed)
 
 
 if __name__ == "__main__":
