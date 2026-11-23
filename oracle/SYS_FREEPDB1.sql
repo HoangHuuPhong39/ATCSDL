@@ -59,6 +59,8 @@ BEGIN
 END;
 /
 
+SET DEFINE OFF;
+
 -- 2. Tạo bảng Nhân Viên chứa dữ liệu nhạy cảm & View thống kê an toàn
 -- Lưu ý kỹ thuật Oracle 23ai: Package DBMS_FGA không cho phép gắn policy trực tiếp lên
 -- bảng thuộc sở hữu vật lý của SYS (ORA-46399). Do đó bảng vật lý được đặt tại SYSTEM.NV

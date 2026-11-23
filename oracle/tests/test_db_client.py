@@ -376,7 +376,9 @@ class TestFetchFgaAndTriggerAlerts(unittest.TestCase):
 
         query, params = cur.executed[0]
         assert params is not None
-        self.assertIn("SYS_EXTRACT_UTC(event_timestamp)", query)
+        self.assertIn("event_timestamp_utc", query)
+        self.assertIn("DBMS_LOB.SUBSTR(sql_text, 2000, 1) AS SQL_TEXT", query)
+        self.assertIn("ORDER BY event_timestamp_utc DESC", query)
         self.assertIn("audit_type = 'FineGrainedAudit' OR fga_policy_name IS NOT NULL", query)
         for forbidden_filter in ("COUNT", "SUM", "AVG", "STAT_FUNC", "NOT REGEXP_LIKE"):
             self.assertNotIn(forbidden_filter, query.upper())
@@ -407,8 +409,8 @@ class TestFetchFgaAndTriggerAlerts(unittest.TestCase):
 
         query, params = cur.executed[0]
         self.assertIn("TO_CHAR(SYS_EXTRACT_UTC(event_time), 'YYYY-MM-DD HH24:MI:SS') AS EVENT_TIME", query)
-        self.assertIn("WHERE SYS_EXTRACT_UTC(event_time) > TO_TIMESTAMP(:cutoff, 'YYYY-MM-DD HH24:MI:SS')", query)
-        self.assertIn("ORDER BY SYS_EXTRACT_UTC(event_time) DESC, alert_id DESC", query)
+        self.assertIn("WHERE event_time > FROM_TZ(TO_TIMESTAMP(:cutoff, 'YYYY-MM-DD HH24:MI:SS'), 'UTC')", query)
+        self.assertIn("ORDER BY event_time DESC, alert_id DESC", query)
         self.assertEqual(params, {"cutoff": "2026-11-22 10:00:00"})
         self.assertEqual(rows[0]["DETAILS"], "SELECT * FROM SYS.NV; -- CONN U1/***@FREEPDB1")
 
@@ -622,6 +624,57 @@ class TestTriggerTimezoneAndHotenSync(unittest.TestCase):
             )
             self.assertTrue(cur.closed)
             self.assertTrue(conn.closed)
+
+    def test_verify_and_sync_fga_uses_pf_function_column(self) -> None:
+        handler_src = (
+            "CREATE OR REPLACE PROCEDURE SYS.IDS_FGA_TRAP_HANDLER AS BEGIN "
+            "IF REGEXP_LIKE(v_sql, '(^|[^A-Z0-9_])OR([^A-Z0-9_]|$)', 'i') THEN NULL; END IF; END;"
+        )
+
+        def responder(query: str, _params: dict[str, Any] | None):
+            upper_q = query.upper()
+            self.assertNotIn("HANDLER_MODULE", upper_q.split("DBMS_FGA")[0])
+            if "FROM DBA_OBJECTS" in upper_q:
+                return [("STATUS",)], [("VALID",)]
+            if "FROM DBA_SOURCE" in upper_q:
+                return [("TEXT",)], [(handler_src,)]
+            if "FROM DBA_AUDIT_POLICIES" in upper_q:
+                self.assertIn("PF_FUNCTION", upper_q)
+                if "WHERE OBJECT_SCHEMA" in upper_q:
+                    return [("POLICY_NAME",), ("ENABLED",), ("PF_FUNCTION",)], [
+                        ("FGA_HONEYTOKEN_TRAP", "YES", "IDS_FGA_TRAP_HANDLER"),
+                        ("FGA_HIGH_SALARY_ACCESS", "YES", None),
+                    ]
+                return [("OBJECT_SCHEMA",), ("POLICY_NAME",), ("ENABLED",), ("PF_FUNCTION",)], [
+                    ("SYSTEM", "FGA_HONEYTOKEN_TRAP", "YES", "IDS_FGA_TRAP_HANDLER"),
+                    ("SYSTEM", "FGA_HIGH_SALARY_ACCESS", "YES", None),
+                ]
+            return [], []
+
+        cur = FakeCursor(responder=responder)
+        conn = FakeConnection(cur)
+        errors: list[str] = []
+
+        ok = self.client._verify_and_sync_fga(cur, conn, "SYSTEM", errors)
+        self.assertTrue(ok)
+        self.assertEqual(errors, [])
+
+    def test_flush_audit_trail_caches_pls_00302_without_warning_spam(self) -> None:
+        class FailingFlushCursor(FakeCursor):
+            def execute(self, query: str, params: dict[str, Any] | None = None) -> None:
+                self.executed.append((query, params))
+                raise RuntimeError("ORA-06550: PLS-00302: component 'FLUSH_UNIFIED_AUDIT_TRAIL' must be declared")
+
+        cur = FailingFlushCursor()
+        with self.assertLogs("oracle_ids.db", level="INFO") as logs:
+            first = self.client.flush_audit_trail(cur)
+            second = self.client.flush_audit_trail(cur)
+
+        self.assertFalse(first)
+        self.assertFalse(second)
+        self.assertEqual(len(cur.executed), 3)
+        self.assertTrue(any("INFO:oracle_ids.db:" in msg for msg in logs.output))
+        self.assertFalse(any("WARNING:oracle_ids.db:" in msg for msg in logs.output))
 
 
 if __name__ == "__main__":

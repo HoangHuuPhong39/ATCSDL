@@ -356,6 +356,7 @@ class OracleDbClient:
         self.config = config
         self._pool_lock = threading.Lock()
         self._pool: oracledb.ConnectionPool | None = None
+        self._flush_unsupported = False
 
     def _ensure_client_mode(self) -> None:
         if self.config.oracle_client_mode != "thick":
@@ -493,7 +494,10 @@ class OracleDbClient:
         return str(row[0]).strip()
 
     def flush_audit_trail(self, cur: Any) -> bool:
-        """Flush Oracle Unified Audit Trail buffers to disk."""
+        """Flush Oracle Unified Audit Trail buffers to disk when supported by the DB release."""
+        if self._flush_unsupported:
+            return False
+
         last_exc: Exception | None = None
         for stmt in (
             "BEGIN DBMS_AUDIT_MGMT.FLUSH_UNIFIED_AUDIT_TRAIL; END;",
@@ -506,6 +510,15 @@ class OracleDbClient:
             except Exception as exc:
                 last_exc = exc
                 logger.debug("Audit trail flush variant failed (%s): %s", stmt, exc)
+
+        err_text = str(last_exc or "")
+        if "PLS-00302" in err_text or "ORA-06550" in err_text:
+            self._flush_unsupported = True
+            logger.info(
+                "Oracle 23ai/26ai immediate-write mode detected (FLUSH_UNIFIED_AUDIT_TRAIL not declared); skipping explicit flush."
+            )
+            return False
+
         logger.warning("Unable to flush unified audit trail via DBMS_AUDIT_MGMT: %s", last_exc)
         return False
 
@@ -633,12 +646,12 @@ class OracleDbClient:
         }
 
         query = f"""
-            SELECT TO_CHAR(SYS_EXTRACT_UTC(event_timestamp), 'YYYY-MM-DD HH24:MI:SS') AS EVENT_TIMESTAMP,
+            SELECT TO_CHAR(event_timestamp_utc, 'YYYY-MM-DD HH24:MI:SS') AS EVENT_TIMESTAMP,
                    dbusername AS DBUSERNAME,
                    action_name AS ACTION_NAME,
                    object_schema AS OBJECT_SCHEMA,
                    object_name AS OBJECT_NAME,
-                   sql_text AS SQL_TEXT,
+                   DBMS_LOB.SUBSTR(sql_text, 2000, 1) AS SQL_TEXT,
                    return_code AS RETURN_CODE,
                    os_username AS OS_USERNAME,
                    userhost AS USERHOST,
@@ -648,7 +661,7 @@ class OracleDbClient:
                    unified_audit_policies AS UNIFIED_AUDIT_POLICIES
             FROM unified_audit_trail
             WHERE {user_predicate}
-              AND SYS_EXTRACT_UTC(event_timestamp) > TO_TIMESTAMP(:cutoff, 'YYYY-MM-DD HH24:MI:SS')
+              AND event_timestamp_utc > TO_TIMESTAMP(:cutoff, 'YYYY-MM-DD HH24:MI:SS')
               AND NOT (
                 action_name = 'SELECT'
                 AND NVL(return_code, 0) = 0
@@ -661,7 +674,7 @@ class OracleDbClient:
                   'i'
                 )
               )
-            ORDER BY SYS_EXTRACT_UTC(event_timestamp) DESC
+            ORDER BY event_timestamp_utc DESC
             FETCH FIRST :lim ROWS ONLY
         """
         rows = self.fetch_rows_as_dicts(cur, query, query_params)
@@ -689,14 +702,14 @@ class OracleDbClient:
         }
 
         query = f"""
-            SELECT TO_CHAR(SYS_EXTRACT_UTC(event_timestamp), 'YYYY-MM-DD HH24:MI:SS') AS EVENT_TIMESTAMP,
+            SELECT TO_CHAR(event_timestamp_utc, 'YYYY-MM-DD HH24:MI:SS') AS EVENT_TIMESTAMP,
                    dbusername AS DBUSERNAME,
                    action_name AS ACTION_NAME,
                    object_schema AS OBJECT_SCHEMA,
                    object_name AS OBJECT_NAME,
                    fga_policy_name AS FGA_POLICY_NAME,
                    audit_type AS AUDIT_TYPE,
-                   sql_text AS SQL_TEXT,
+                   DBMS_LOB.SUBSTR(sql_text, 2000, 1) AS SQL_TEXT,
                    os_username AS OS_USERNAME,
                    userhost AS USERHOST,
                    client_program_name AS CLIENT_PROGRAM_NAME,
@@ -704,8 +717,8 @@ class OracleDbClient:
             FROM unified_audit_trail
             WHERE {user_predicate}
               AND (audit_type = 'FineGrainedAudit' OR fga_policy_name IS NOT NULL)
-              AND SYS_EXTRACT_UTC(event_timestamp) > TO_TIMESTAMP(:cutoff, 'YYYY-MM-DD HH24:MI:SS')
-            ORDER BY SYS_EXTRACT_UTC(event_timestamp) DESC
+              AND event_timestamp_utc > TO_TIMESTAMP(:cutoff, 'YYYY-MM-DD HH24:MI:SS')
+            ORDER BY event_timestamp_utc DESC
             FETCH FIRST :lim ROWS ONLY
         """
         rows = self.fetch_rows_as_dicts(cur, query, query_params)
@@ -737,14 +750,14 @@ class OracleDbClient:
                    userhost AS USERHOST,
                    os_username AS OS_USERNAME,
                    COUNT(*) AS FAIL_COUNT,
-                   MAX(TO_CHAR(SYS_EXTRACT_UTC(event_timestamp), 'YYYY-MM-DD HH24:MI:SS')) AS LAST_ATTEMPT,
+                   MAX(TO_CHAR(event_timestamp_utc, 'YYYY-MM-DD HH24:MI:SS')) AS LAST_ATTEMPT,
                    MAX(client_program_name) AS CLIENT_PROGRAM_NAME
             FROM unified_audit_trail
             WHERE action_name = 'LOGON'
               AND return_code = 1017
               AND {user_predicate}
-              AND SYS_EXTRACT_UTC(event_timestamp) > SYS_EXTRACT_UTC(SYSTIMESTAMP) - NUMTODSINTERVAL(:window_minutes, 'MINUTE')
-              AND SYS_EXTRACT_UTC(event_timestamp) > TO_TIMESTAMP(:cutoff, 'YYYY-MM-DD HH24:MI:SS')
+              AND event_timestamp_utc > SYS_EXTRACT_UTC(SYSTIMESTAMP) - NUMTODSINTERVAL(:window_minutes, 'MINUTE')
+              AND event_timestamp_utc > TO_TIMESTAMP(:cutoff, 'YYYY-MM-DD HH24:MI:SS')
             GROUP BY dbusername, userhost, os_username
             ORDER BY FAIL_COUNT DESC, LAST_ATTEMPT DESC
         """
@@ -764,8 +777,8 @@ class OracleDbClient:
                    attack_type AS ATTACK_TYPE,
                    details AS DETAILS
             FROM SYS.IDS_TRIGGER_ALERTS
-            WHERE SYS_EXTRACT_UTC(event_time) > TO_TIMESTAMP(:cutoff, 'YYYY-MM-DD HH24:MI:SS')
-            ORDER BY SYS_EXTRACT_UTC(event_time) DESC, alert_id DESC
+            WHERE event_time > FROM_TZ(TO_TIMESTAMP(:cutoff, 'YYYY-MM-DD HH24:MI:SS'), 'UTC')
+            ORDER BY event_time DESC, alert_id DESC
         """
         rows = self.fetch_rows_as_dicts(cur, query, {"cutoff": norm_cutoff})
         for row in rows:
@@ -1084,7 +1097,7 @@ class OracleDbClient:
 
             cur.execute(
                 """
-                SELECT object_schema, policy_name, enabled, handler_module
+                SELECT object_schema, policy_name, enabled, pf_function
                 FROM dba_audit_policies
                 WHERE object_name = 'NV'
                   AND policy_name IN ('FGA_HONEYTOKEN_TRAP', 'FGA_HIGH_SALARY_ACCESS')
@@ -1184,7 +1197,7 @@ class OracleDbClient:
             final_proc = cur.fetchone()
             cur.execute(
                 """
-                SELECT policy_name, enabled, handler_module
+                SELECT policy_name, enabled, pf_function
                 FROM dba_audit_policies
                 WHERE object_schema = :sch
                   AND object_name = 'NV'
