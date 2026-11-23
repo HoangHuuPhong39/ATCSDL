@@ -676,6 +676,33 @@ class TestTriggerTimezoneAndHotenSync(unittest.TestCase):
         self.assertTrue(any("INFO:oracle_ids.db:" in msg for msg in logs.output))
         self.assertFalse(any("WARNING:oracle_ids.db:" in msg for msg in logs.output))
 
+    def test_fetch_users_strictly_filters_monitored_users_when_configured(self) -> None:
+        def responder(query: str, _params: dict[str, Any] | None):
+            upper_q = query.upper()
+            if "FROM DBA_USERS" in upper_q:
+                return [("USERNAME",), ("ACCOUNT_STATUS",), ("LOCK_DATE",)], [
+                    ("U1", "OPEN", None),
+                ]
+            if "FROM DBA_TAB_PRIVS" in upper_q:
+                return [], [("U1", "SELECT"), ("U1", "INSERT")]
+            return [], []
+
+        cur_mon = FakeCursor(responder=responder)
+        users_mon = self.client.fetch_users(cur_mon, ["U1", "U2", "U3", "U4"])
+        dba_users_sql, dba_users_params = cur_mon.executed[0]
+        assert dba_users_params is not None
+        self.assertIn("WHERE username IN (:mon0, :mon1, :mon2, :mon3)", dba_users_sql)
+        self.assertNotIn("oracle_maintained = 'N' OR", dba_users_sql)
+        self.assertEqual(dba_users_params["mon0"], "U1")
+        self.assertEqual(dba_users_params["mon3"], "U4")
+        self.assertEqual(len(users_mon), 1)
+        self.assertEqual(users_mon[0]["DML_STATUS"], "FULL DML")
+
+        cur_fallback = FakeCursor(responder=responder)
+        self.client.fetch_users(cur_fallback, [])
+        fallback_sql, _ = cur_fallback.executed[0]
+        self.assertIn("WHERE oracle_maintained = 'N'", fallback_sql)
+
 
 if __name__ == "__main__":
     unittest.main()

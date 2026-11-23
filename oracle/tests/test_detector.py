@@ -535,6 +535,95 @@ class TestEvasionAndSecurityRegressions(DetectorTestBase):
         self.assertTrue(any(k.startswith("TRAP|") for k in keys))
         self.assertTrue(any(k.startswith("BULK|") for k in keys))
 
+    def test_sql_developer_startup_union_and_hint_metadata_allowed_while_evasion_blocked(self) -> None:
+        sqldev_nls_row = _make_audit_row(
+            event_time="2026-11-23 13:46:48",
+            object_schema="SYS",
+            object_name="NLS_SESSION_PARAMETERS",
+            sql_text=(
+                "select parameter,value from nls_session_parameters where parameter = 'NLS_DATE_FORMAT' "
+                "union all select parameter,value from nls_session_parameters where parameter = 'NLS_TIMESTAMP_FORMAT'"
+            ),
+        )
+        sqldev_all_obj_with_name = _make_audit_row(
+            event_time="2026-11-23 13:46:49",
+            object_schema="SYS",
+            object_name="ALL_OBJECTS",
+            sql_text=(
+                "select /*+ FIRST_ROWS */ owner,object_name from all_objects where object_type = 'TABLE' "
+                "union all select owner,synonym_name from all_synonyms where owner = 'PUBLIC'"
+            ),
+        )
+        sqldev_all_obj_empty_name = _make_audit_row(
+            event_time="2026-11-23 13:46:49",
+            object_schema="",
+            object_name="",
+            sql_text=(
+                "select /*+ FIRST_ROWS */ owner,object_name from all_objects where object_type = 'TABLE' "
+                "union all select owner,synonym_name from all_synonyms where owner = 'PUBLIC'"
+            ),
+        )
+        self.assertTrue(detector.is_benign_ide_metadata_query(sqldev_nls_row, self.policy))
+        self.assertTrue(detector.is_benign_ide_metadata_query(sqldev_all_obj_with_name, self.policy))
+        self.assertTrue(detector.is_benign_ide_metadata_query(sqldev_all_obj_empty_name, self.policy))
+
+        benign_alerts, locked, revoked, _ = detector.analyze_audit_logs(
+            [sqldev_nls_row, sqldev_all_obj_with_name, sqldev_all_obj_empty_name],
+            [],
+            [],
+            _make_user_map("U1"),
+            state_store=self.store,
+            policy=self.policy,
+        )
+        self.assertEqual(benign_alerts, [])
+        self.assertEqual(locked, [])
+        self.assertEqual(revoked, [])
+
+        evasion_rows = [
+            _make_audit_row(
+                event_time="2026-11-23 13:47:01",
+                object_schema="SYS",
+                object_name="ALL_OBJECTS",
+                sql_text="select owner,object_name from all_objects union all select username,account_status from all_users",
+            ),
+            _make_audit_row(
+                event_time="2026-11-23 13:47:02",
+                object_schema="SYS",
+                object_name="ALL_OBJECTS",
+                sql_text="select owner,object_name from all_objects union select manv,hoten from sys.nv",
+            ),
+            _make_audit_row(
+                event_time="2026-11-23 13:47:03",
+                object_schema="SYS",
+                object_name="DUAL",
+                sql_text="SELECT /*+ hint */ 1 FROM DUAL",
+            ),
+            _make_audit_row(
+                event_time="2026-11-23 13:47:04",
+                object_schema="SYS",
+                object_name="NLS_SESSION_PARAMETERS",
+                sql_text="SELECT parameter FROM nls_session_parameters WHERE 1=1 OR 2=2",
+            ),
+            _make_audit_row(
+                event_time="2026-11-23 13:47:05",
+                object_schema="SYS",
+                object_name="DUAL",
+                sql_text="SELECT DBMS_LOCK.SLEEP(5) FROM DUAL",
+            ),
+        ]
+        for bad_row in evasion_rows:
+            self.assertFalse(
+                detector.is_benign_ide_metadata_query(bad_row, self.policy),
+                f"Must reject evasion query: {bad_row['SQL_TEXT']}",
+            )
+            bad_alerts, _, _, _ = detector.analyze_audit_logs(
+                [bad_row], [], [], _make_user_map("U2"), state_store=self.store, policy=self.policy
+            )
+            self.assertTrue(
+                any(a["risk_score"] == 95 and a["severity"] == "CRITICAL" for a in bad_alerts),
+                f"Expected 95 CRITICAL SQLi alert for: {bad_row['SQL_TEXT']}",
+            )
+
     def test_privilege_escalation_before_readonly(self) -> None:
         row = _make_audit_row(
             event_time="2026-11-22 10:25:01",

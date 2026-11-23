@@ -569,7 +569,7 @@ class OracleDbClient:
                 column="username",
             )
             params.update(mon_binds)
-            user_filter = f"(oracle_maintained = 'N' OR {mon_predicate})"
+            user_filter = mon_predicate
         else:
             user_filter = "oracle_maintained = 'N'"
 

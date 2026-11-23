@@ -63,6 +63,91 @@ _SUM_AVG_FUNC_PATTERN = re.compile(r"\b(?:SUM|AVG)\s*\(", re.IGNORECASE)
 _TRACKER_OP_PATTERN = re.compile(r"(?:\bOR\b|!=|<>|\bNOT\b)", re.IGNORECASE)
 _ABSENT_VALUES = {"", "—"}
 
+_EXTRA_SAFE_IDE_VIEWS: set[str] = {
+    "NLS_DATABASE_PARAMETERS",
+    "NLS_INSTANCE_PARAMETERS",
+    "USER_OBJECTS",
+    "USER_TABLES",
+    "USER_VIEWS",
+    "USER_SYNONYMS",
+    "USER_TAB_COLS",
+    "USER_TAB_COLUMNS",
+    "ALL_TAB_COLUMNS",
+    "ALL_EDITIONING_VIEWS",
+    "V$NLS_PARAMETERS",
+    "V$PARAMETER",
+    "V$SESSION",
+}
+_SENSITIVE_DICTIONARY_OBJECTS: set[str] = {
+    "ALL_USERS",
+    "DBA_USERS",
+    "USER$",
+    "UNIFIED_AUDIT_TRAIL",
+    "IDS_TRIGGER_ALERTS",
+    "IDS_SALARY_BASELINES",
+    "NV",
+    "NV_SAFE_VIEW",
+    "NV_TRAP",
+    "V$ENCRYPTION_KEYS",
+    "V_$ENCRYPTION_KEYS",
+    "V$ENCRYPTION_WALLET",
+    "V_$ENCRYPTION_WALLET",
+    "ENC$",
+    "DBA_ENCRYPTED_COLUMNS",
+    "USER_ENCRYPTED_COLUMNS",
+}
+_IDE_SQLI_TAUTOLOGY_PATTERN = re.compile(
+    r"\bOR\b\s*\(?\s*(?:['\"]?[0-9]+['\"]?\s*(?:=|!=|<>|<|>)\s*['\"]?[0-9]+['\"]?|"
+    r"['\"][A-Za-z0-9_]+['\"]\s*=\s*['\"][A-Za-z0-9_]+['\"])",
+    re.IGNORECASE,
+)
+_IDE_DANGEROUS_PACKAGES_PATTERN = re.compile(
+    r"\b(?:DBMS_PIPE|DBMS_LOCK\.SLEEP|UTL_HTTP|UTL_INADDR|UTL_FILE|"
+    r"DBMS_LDAP|XMLTYPE|EXTRACTVALUE|EXECUTE\s+IMMEDIATE|DBMS_CRYPTO)\b",
+    re.IGNORECASE,
+)
+_IDE_SENSITIVE_DICT_PATTERN = re.compile(
+    r"\b(?:ALL_USERS|DBA_[A-Z0-9_$#]*|USER\$|UNIFIED_AUDIT_TRAIL|IDS_TRIGGER_ALERTS|IDS_SALARY_BASELINES)\b",
+    re.IGNORECASE,
+)
+_SINGLE_QUOTED_LITERAL_RE = re.compile(r"'(?:''|[^'])*'")
+_OPTIMIZER_HINT_RE = re.compile(r"/\*\+.*?\*/", re.DOTALL)
+_NON_HINT_BLOCK_COMMENT_RE = re.compile(r"/\*(?!\+)")
+_LEADING_SELECT_RE = re.compile(r"^\s*\(?\s*SELECT\b", re.IGNORECASE)
+_STACKED_STMT_RE = re.compile(r";\s*\S")
+_FROM_JOIN_CLAUSE_RE = re.compile(
+    r"\b(?:FROM|JOIN)\b\s*(?!\()(.*?)(?=\b(?:WHERE|GROUP|HAVING|ORDER|UNION|INTERSECT|MINUS|CONNECT|START|FETCH|FOR|JOIN|ON|USING|INNER|LEFT|RIGHT|FULL|CROSS|NATURAL)\b|\)|;|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_TABLE_IDENT_RE = re.compile(
+    r'^\s*((?:"[^"]+"|[A-Za-z0-9_$#]+)(?:\s*\.\s*(?:"[^"]+"|[A-Za-z0-9_$#]+))?)'
+)
+
+
+def _extract_referenced_tables(sql_scan: str) -> tuple[bool, list[str]]:
+    """Extract normalized table/view names after FROM/JOIN, rejecting non-SYS/PUBLIC schemas."""
+    refs: list[str] = []
+    for clause_match in _FROM_JOIN_CLAUSE_RE.finditer(sql_scan):
+        raw_clause = clause_match.group(1)
+        for item in raw_clause.split(","):
+            stripped = item.strip()
+            if not stripped or stripped.startswith("("):
+                continue
+            ident_match = _TABLE_IDENT_RE.match(stripped)
+            if not ident_match:
+                return False, []
+            raw_ident = ident_match.group(1).replace('"', "")
+            if "." in raw_ident:
+                schema, tbl = (part.strip().upper() for part in raw_ident.split(".", 1))
+                if schema not in ("SYS", "PUBLIC"):
+                    return False, []
+            else:
+                tbl = raw_ident.strip().upper()
+            if not tbl:
+                return False, []
+            refs.append(tbl)
+    return True, refs
+
 _CRYPTO_DIRECT_OBJECTS = {
     "V$ENCRYPTION_KEYS",
     "V_$ENCRYPTION_KEYS",
@@ -192,7 +277,8 @@ def is_benign_ide_metadata_query(row: dict[str, Any], policy: dict[str, Any]) ->
     """
     Return True ONLY when an audit record is a harmless IDE/JDBC dictionary lookup.
 
-    Prevents attackers from bypassing detection by appending `FROM DUAL` or `FROM ALL_OBJECTS`.
+    Supports SQL Developer startup UNION ALL / hint metadata queries against non-sensitive
+    SYS/PUBLIC dictionary views while blocking DUAL/ALL_OBJECTS SQLi, honeytoken, and NV bypasses.
     """
     action = str(row.get("ACTION_NAME") or "").strip().upper()
     try:
@@ -210,22 +296,46 @@ def is_benign_ide_metadata_query(row: dict[str, Any], policy: dict[str, Any]) ->
     if obj_schema not in ("SYS", "PUBLIC", ""):
         return False
 
-    obj_name = str(row.get("OBJECT_NAME") or "").strip().upper()
     ide_objects = {str(item).strip().upper() for item in policy.get("ide_metadata_objects", ())}
-    if obj_name not in ide_objects:
+    safe_ide_views = (ide_objects | _EXTRA_SAFE_IDE_VIEWS) - _SENSITIVE_DICTIONARY_OBJECTS
+
+    obj_name = str(row.get("OBJECT_NAME") or "").strip().upper()
+    if obj_name and obj_name not in safe_ide_views:
         return False
 
     sql_text = str(row.get("SQL_TEXT") or "").strip()
     if not sql_text:
-        return True
+        return bool(obj_name and obj_name in safe_ide_views)
 
-    if _UNION_KEYWORD_PATTERN.search(sql_text):
+    if not _LEADING_SELECT_RE.match(sql_text):
         return False
 
     patterns = _compile_patterns(policy)
-    for key in ("nv_table", "sqli", "honeytoken", "crypto_direct", "crypto_indirect"):
+    for key in ("nv_table", "honeytoken", "crypto_direct", "crypto_indirect"):
         if patterns[key].search(sql_text):
             return False
+
+    sql_no_str = _SINGLE_QUOTED_LITERAL_RE.sub(" '' ", sql_text)
+    if _STACKED_STMT_RE.search(sql_no_str):
+        return False
+    if "--" in sql_no_str or _NON_HINT_BLOCK_COMMENT_RE.search(sql_no_str):
+        return False
+    if (
+        _IDE_SQLI_TAUTOLOGY_PATTERN.search(sql_no_str)
+        or _IDE_DANGEROUS_PACKAGES_PATTERN.search(sql_no_str)
+        or _IDE_SENSITIVE_DICT_PATTERN.search(sql_no_str)
+    ):
+        return False
+
+    has_hint = bool(_OPTIMIZER_HINT_RE.search(sql_no_str))
+    sql_scan = _OPTIMIZER_HINT_RE.sub(" ", sql_no_str)
+    parsed_ok, refs = _extract_referenced_tables(sql_scan)
+    if not parsed_ok or not refs:
+        return False
+    if not all(tbl in safe_ide_views for tbl in refs):
+        return False
+    if has_hint and all(tbl == "DUAL" for tbl in refs):
+        return False
 
     return True
 
