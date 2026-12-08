@@ -1,9 +1,10 @@
 # Node.js dependencies & builds
 node_modules/
 dist/
-dashboardweb/dist/
+**/dist/
 build/
 .vite/
+**/.vite/
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -16,9 +17,11 @@ yarn-error.log*
 **/.env.local
 .env.*.local
 .bridge_secret
+**/.bridge_secret
 
 # Python cache & virtual environments
 __pycache__/
+**/__pycache__/
 *.pyc
 *.py[cod]
 *$py.class
@@ -32,17 +35,20 @@ venv.bak/
 
 # Project runtime state files
 .ids_state.json
-dashboardweb/.ids_state.json
-oracle/.ids_state.json
+**/.ids_state.json
 .dashboard_state.json
-dashboardweb/.dashboard_state.json
+**/.dashboard_state.json
+
+# Office temporary lock files
+~$*
+**/~$*
 
 # AI Studio & IDE settings
 .aistudio/
 .vscode/
 .idea/
 .impeccable/
-dashboardweb/.impeccable/
+**/.impeccable/
 *.swp
 *.swo
 .DS_Store
